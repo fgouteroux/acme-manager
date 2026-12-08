@@ -45,6 +45,10 @@ func (cc CertConfig) ToModelsCertificate() models.Certificate {
 	}
 }
 
+// DefaultKeyType is the key type of a new certificate when neither the
+// certificate nor common sets key_type. It follows the lego CLI default.
+const DefaultKeyType = "ec384"
+
 // Config represents certificate config.
 type Config struct {
 	Common      Common       `yaml:"common"`
@@ -75,6 +79,7 @@ type Common struct {
 	RevokeOnUpdate    bool        `yaml:"revoke_on_update"`
 	RevokeOnDelete    bool        `yaml:"revoke_on_delete"`
 	DelayBeforeDelete string      `yaml:"delay_before_delete"`
+	KeyType           string      `yaml:"key_type"`
 
 	HTTPClientRetryMax        int   `yaml:"http_client_retry_max"`
 	HTTPClientRetryWaitMin    int   `yaml:"http_client_retry_wait_min"`
@@ -124,6 +129,12 @@ func (s *Config) UnmarshalYAML(unmarshal func(interface{}) error) error {
 
 	if s.Common.CertCAFileExt == "" {
 		s.Common.CertCAFileExt = ".ca.crt"
+	}
+
+	if s.Common.KeyType == "" {
+		s.Common.KeyType = DefaultKeyType
+	} else if _, err := utils.GetKeyType(s.Common.KeyType); err != nil {
+		return fmt.Errorf("invalid 'key_type' in common: %w", err)
 	}
 
 	if s.Common.DelayBeforeDelete != "" {

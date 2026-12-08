@@ -478,6 +478,7 @@ Optional Common parameters:
 - **revoke_on_update** (bool): If set to true, revoke the old certificate on update (default: false)
 - **revoke_on_delete** (bool): If set to true, revoke the certificate on delete (default: false)
 - **delay_before_delete** (string): If set, define a duration to wait before deleting certificate
+- **key_type** (string): Key type of new certificates that don't set their own `key_type` (default: ec384). Existing certificates keep the type they were issued with.
 - **http_client_retry_max** (int): Maximum number of retry attempts for requests to the server (default: 4)
 - **http_client_retry_wait_min** (int): Minimum wait time in seconds between retries (default: 1)
 - **http_client_retry_wait_max** (int): Maximum wait time in seconds between retries (default: 30)
@@ -491,7 +492,7 @@ Optional Certificate parameters:
 - **san** (string, comma separated): DNS domain names to add to certificate
 - **http_challenge** (string): http challenge name to use for domain validation
 - **dns_challenge** (string): dns challenge name to use for domain validation
-- **key_type** (string): Key type to use for private keys. Supported: rsa2048, rsa3072, rsa4096, rsa8192, ec256, ec384
+- **key_type** (string): Key type to use for private keys. Supported: rsa2048, rsa3072, rsa4096, rsa8192, ec256, ec384. When unset, a new certificate uses `common.key_type` (default: ec384) and an existing one keeps the type it was issued with. Changing it recreates the certificate.
 - **labels** (key=value string, comma separated): labels to attach to the certificate, used by the metric `acme_manager_certificate_expiry`
 - **profile** (string): ACME profile for certificate issuance. Useful for CAs supporting custom certificate profiles (e.g., Sectigo with specific Key Usage requirements)
 
