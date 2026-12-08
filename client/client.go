@@ -61,6 +61,20 @@ func certIdentityMatch(a, b models.Certificate) bool {
 	return a.Domain == b.Domain && a.Issuer == b.Issuer
 }
 
+// resolveKeyType returns the key type to use for a certificate. An explicit
+// key_type wins. Otherwise an existing certificate keeps the type it was issued
+// with, so changing the default never recreates it; only new certificates get
+// the default.
+func resolveKeyType(configured string, existing *models.Certificate, defaultKeyType string) string {
+	if configured != "" {
+		return configured
+	}
+	if existing != nil && existing.KeyType != "" {
+		return existing.KeyType
+	}
+	return defaultKeyType
+}
+
 func checkCertDiff(old, newCertList []models.Certificate, logger log.Logger) (MapDiff, bool) {
 	var hasChange bool
 	var diff MapDiff
@@ -487,14 +501,15 @@ func CheckCertificate(logger log.Logger, GlobalConfigPath string, acmeClient *re
 			certData.Days = int32(GlobalConfig.Common.CertDays)
 		}
 
-		// Setting default key type
-		if certData.KeyType == "" {
-			certData.KeyType = "ec256"
-		}
-
 		idx := slices.IndexFunc(old, func(c models.Certificate) bool {
 			return certIdentityMatch(c, certData)
 		})
+
+		var existing *models.Certificate
+		if idx != -1 {
+			existing = &old[idx]
+		}
+		certData.KeyType = resolveKeyType(certData.KeyType, existing, GlobalConfig.Common.KeyType)
 
 		if idx == -1 {
 			newCertList = append(newCertList, certData)

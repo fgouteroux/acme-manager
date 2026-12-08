@@ -100,6 +100,7 @@ common:
   revoke_on_update: false
   revoke_on_delete: false
   delay_before_delete: ""             # e.g., "24h"
+  key_type: "ec384"                   # Key type of new certificates without their own key_type
 
   # HTTP client retry configuration
   http_client_retry_max: 4            # Max retry attempts (default: 4)
@@ -617,7 +618,7 @@ instantly: it is briefly and legitimately `1` while a renewal propagates.
 | `days` | int | 90 | Certificate validity period in days (if CA supports it) |
 | `renewal_days` | string | "20-30" | Days before expiration to renew |
 | `bundle` | bool | false | Include CA chain in certificate. When false, CA chain saved as separate file |
-| `key_type` | string | "ec256" | Private key type (RSA2048, RSA4096, EC256, EC384) |
+| `key_type` | string | `common.key_type` | Private key type (RSA2048, RSA3072, RSA4096, RSA8192, EC256, EC384). When unset, an existing certificate keeps the type it was issued with. Changing it recreates the certificate |
 | `labels` | string | "" | Custom labels for the certificate (key=value,key2=value2) |
 | `profile` | string | "" | ACME profile for custom certificate issuance (requires CA support) |
 
@@ -646,6 +647,7 @@ instantly: it is briefly and legitimately `1` while a renewal propagates.
 | `revoke_on_update` | bool | false | Revoke old certificate on update |
 | `revoke_on_delete` | bool | false | Revoke certificate on delete |
 | `delay_before_delete` | string | "" | Duration to wait before deleting (e.g., "24h") |
+| `key_type` | string | "ec384" | Key type of new certificates that don't set `key_type`. Existing certificates keep the type they were issued with |
 | `http_client_retry_max` | int | 4 | Maximum number of retry attempts for requests to the server |
 | `http_client_retry_wait_min` | int | 1 | Minimum wait time in seconds between retries |
 | `http_client_retry_wait_max` | int | 30 | Maximum wait time in seconds between retries |
