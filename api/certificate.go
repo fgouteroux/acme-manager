@@ -29,6 +29,21 @@ import (
 
 var certLockMap sync.Map
 
+// lockDNSChallenge reserves the DNS-01 challenge records of the certificate.
+// When another order holds one of them it answers 429 and returns false.
+// No Retry-After is sent: the lock is usually released within seconds, and
+// the client retry backoff would otherwise be replaced by this fixed delay.
+func lockDNSChallenge(w http.ResponseWriter, logger log.Logger, jsonData map[string]string, certData *models.Certificate) (func(), bool) {
+	release, err := certstore.LockDNSChallenge(certData)
+	if err != nil {
+		_ = level.Info(logger).Log("msg", "dns challenge record busy", "domain", certData.Domain, "issuer", certData.Issuer, "name", certData.Name, "owner", certData.Owner, "err", err)
+		responseJSON(w, jsonData, err, http.StatusTooManyRequests)
+		return nil, false
+	}
+
+	return release, true
+}
+
 // responseErrorJSON example
 type responseErrorJSON struct {
 	Error string `json:"error" example:"error"`
@@ -505,7 +520,7 @@ func CreateCertificateHandler(logger log.Logger, proxyClient *http.Client) http.
 		// no concurrent task for the same certificate here
 		certLockKey := certstore.GenerateCertificateKey(certData.Owner, certData.Issuer, certData.Name, certData.Domain)
 
-		_, locked := certLockMap.Load(certLockKey)
+		_, locked := certLockMap.LoadOrStore(certLockKey, r.Method)
 		if locked {
 			_ = level.Info(logger).Log("msg", "another create operation is in progress", "domain", certData.Domain, "issuer", certData.Issuer, "name", certData.Name, "owner", certData.Owner)
 
@@ -513,7 +528,6 @@ func CreateCertificateHandler(logger log.Logger, proxyClient *http.Client) http.
 			return
 		}
 
-		certLockMap.Store(certLockKey, r.Method)
 		_ = level.Debug(logger).Log("msg", fmt.Sprintf("Locking operation for key '%s' on '%s' method", certLockKey, r.Method))
 		defer func() { certLockMap.Delete(certLockKey) }() // Unlock deferred
 
@@ -521,6 +535,12 @@ func CreateCertificateHandler(logger log.Logger, proxyClient *http.Client) http.
 			responseJSON(w, jsonData, fmt.Errorf("invalid scope, missing 'create' scope"), http.StatusForbidden)
 			return
 		}
+
+		releaseChallenge, ok := lockDNSChallenge(w, logger, jsonData, certData)
+		if !ok {
+			return
+		}
+		defer releaseChallenge()
 
 		// Check rate limit before contacting ACME server
 		blocked, retryAfter, err := checkRateLimit(tokenValue, certData.Owner, certData.Issuer, certData.Domain, certData.Name, "create")
@@ -538,6 +558,7 @@ func CreateCertificateHandler(logger log.Logger, proxyClient *http.Client) http.
 
 		_ = level.Info(logger).Log("msg", "creating certificate", "domain", certData.Domain, "issuer", certData.Issuer, "name", certData.Name, "owner", certData.Owner)
 		newCert, err := certstore.CreateRemoteCertificateResource(r.Context(), certData, logger)
+		releaseChallenge() // the challenge record is no longer needed
 		if err != nil {
 			statusCode := http.StatusInternalServerError
 			if strings.Contains(err.Error(), "urn:ietf:params:acme:error:malformed") {
@@ -724,13 +745,12 @@ func UpdateCertificateHandler(logger log.Logger, proxyClient *http.Client) http.
 		// no concurrent task for the same certificate here
 		certLockKey := certstore.GenerateCertificateKey(certData.Owner, certData.Issuer, certData.Name, certData.Domain)
 
-		_, locked := certLockMap.Load(certLockKey)
+		_, locked := certLockMap.LoadOrStore(certLockKey, r.Method)
 		if locked {
 			_ = level.Info(logger).Log("msg", "another update operation is in progress", "domain", certData.Domain, "issuer", certData.Issuer, "name", certData.Name, "owner", certData.Owner)
 			responseJSON(w, jsonData, fmt.Errorf("another operation is in progress"), http.StatusTooManyRequests)
 			return
 		}
-		certLockMap.Store(certLockKey, r.Method)
 		_ = level.Debug(logger).Log("msg", fmt.Sprintf("Locking operation for key '%s' on '%s' method", certLockKey, r.Method))
 		defer func() { certLockMap.Delete(certLockKey) }()
 
@@ -776,6 +796,14 @@ func UpdateCertificateHandler(logger log.Logger, proxyClient *http.Client) http.
 		var newCert *models.Certificate
 		var renewalDate string
 		if recreateCert {
+			// Taken before the revocation: the old certificate must not be
+			// revoked if the new one cannot be ordered right away.
+			releaseChallenge, ok := lockDNSChallenge(w, logger, jsonData, certData)
+			if !ok {
+				return
+			}
+			defer releaseChallenge()
+
 			// Check rate limit before contacting ACME server (only for recreate operations)
 			blocked, retryAfter, err := checkRateLimit(tokenValue, certData.Owner, certData.Issuer, certData.Domain, certData.Name, "update")
 			if err != nil {
@@ -811,6 +839,7 @@ func UpdateCertificateHandler(logger log.Logger, proxyClient *http.Client) http.
 
 			_ = level.Info(logger).Log("msg", "re-creating certificate", "domain", certData.Domain, "issuer", certData.Issuer, "name", certData.Name, "owner", certData.Owner)
 			newCert, err = certstore.CreateRemoteCertificateResource(r.Context(), certData, logger)
+			releaseChallenge() // the challenge record is no longer needed
 			if err != nil {
 				responseJSON(w, jsonData, err, http.StatusInternalServerError)
 				return
@@ -972,14 +1001,13 @@ func DeleteCertificateHandler(logger log.Logger, proxyClient *http.Client) http.
 		// no concurrent task for the same certificate here
 		certLockKey := certstore.GenerateCertificateKey(certData.Owner, certData.Issuer, certData.Name, certData.Domain)
 
-		_, locked := certLockMap.Load(certLockKey)
+		_, locked := certLockMap.LoadOrStore(certLockKey, r.Method)
 		if locked {
 			_ = level.Info(logger).Log("msg", "another delete operation is in progress", "domain", certData.Domain, "issuer", certData.Issuer, "name", certData.Name, "owner", certData.Owner)
 			responseJSON(w, jsonData, fmt.Errorf("another operation is in progress"), http.StatusTooManyRequests)
 			return
 		}
 
-		certLockMap.Store(certLockKey, r.Method)
 		_ = level.Debug(logger).Log("msg", fmt.Sprintf("Locking operation for key '%s' on '%s' method", certLockKey, r.Method))
 		defer func() { certLockMap.Delete(certLockKey) }() // Unlock deferred
 
@@ -1204,13 +1232,12 @@ func DeleteCertificateByNameHandler(logger log.Logger, proxyClient *http.Client)
 		}
 
 		certLockKey := certstore.GenerateCertificateKey(tokenValue.Username, "", name, "")
-		_, locked := certLockMap.Load(certLockKey)
+		_, locked := certLockMap.LoadOrStore(certLockKey, r.Method)
 		if locked {
 			_ = level.Info(logger).Log("msg", "another delete operation is in progress", "name", name, "owner", tokenValue.Username)
 			responseJSON(w, jsonData, fmt.Errorf("another operation is in progress"), http.StatusTooManyRequests)
 			return
 		}
-		certLockMap.Store(certLockKey, r.Method)
 		defer func() { certLockMap.Delete(certLockKey) }()
 
 		if !slices.Contains(tokenValue.Scope, "delete") {
