@@ -142,20 +142,7 @@ func CreateRemoteCertificateResource(ctx context.Context, certData *models.Certi
 		return certData, fmt.Errorf("could not create certificate domain %s, issuer %s: %w", certData.Domain, certData.Issuer, err)
 	}
 
-	var dnsChallenge, httpChallenge string
-	if certData.DnsChallenge != "" {
-		dnsChallenge = certData.DnsChallenge
-	}
-
-	if certData.HttpChallenge != "" {
-		httpChallenge = certData.HttpChallenge
-	}
-
-	// set challenge from issuer config
-	if dnsChallenge == "" && httpChallenge == "" {
-		dnsChallenge = config.GlobalConfig.Issuer[certData.Issuer].DNSChallenge
-		httpChallenge = config.GlobalConfig.Issuer[certData.Issuer].HTTPChallenge
-	}
+	dnsChallenge, httpChallenge := resolveChallenges(certData)
 
 	var challengeType string
 	if dnsChallenge != "" && httpChallenge != "" {
@@ -214,7 +201,7 @@ func CreateRemoteCertificateResource(ctx context.Context, certData *models.Certi
 		}
 		dns01.SetDefaultClient(dns01.NewClient(dnsClientOpts))
 
-		err = issuerAcmeClient.Challenge.SetDNS01Provider(dnsProvider,
+		err = issuerAcmeClient.Challenge.SetDNS01Provider(withDetachedCleanup(dnsProvider, dnsCleanupTimeout),
 			dns01.CondOptions(dnsPropagationDisableANS,
 				dns01.DisableAuthoritativeNssPropagationRequirement(),
 			),
@@ -405,10 +392,17 @@ func CheckCertExpiration(amStore *CertStore, logger log.Logger) error {
 		currentDate := time.Now()
 		if currentDate.After(renewalDate) || currentDate.Equal(renewalDate) {
 			_ = level.Info(logger).Log("msg", "trying renewal certificate", "domain", certData.Domain, "issuer", certData.Issuer, "name", certData.Name, "owner", certData.Owner)
+			releaseChallenge, err := LockDNSChallenge(certData)
+			if err != nil {
+				// Another order uses the same challenge record: retried on the next check.
+				_ = level.Info(logger).Log("msg", "postponing renewal", "domain", certData.Domain, "issuer", certData.Issuer, "name", certData.Name, "owner", certData.Owner, "reason", err)
+				continue
+			}
 			certData.RenewalCount++
-			renewCtx, renewCancel := context.WithTimeout(context.Background(), time.Duration(config.GlobalConfig.Common.CertTimeout)*time.Second)
+			renewCtx, renewCancel := WithOrderTimeout(context.Background())
 			cert, err := CreateRemoteCertificateResource(renewCtx, certData, logger)
 			renewCancel()
+			releaseChallenge()
 			if err != nil {
 				certData.RenewalCount-- // revert: Vault write did not happen
 				metrics.IncCertificateRenewalError(certData.Issuer, certData.Owner, certData.Domain, certData.Name)

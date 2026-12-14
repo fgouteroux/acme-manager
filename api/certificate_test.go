@@ -23,6 +23,7 @@ import (
 	"github.com/fgouteroux/acme-manager/utils"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 var (
@@ -439,4 +440,32 @@ func httpChallengeHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = io.WriteString(w, data)
+}
+
+// TestAPICreateCertificateDNSChallengeBusy checks that a create is refused
+// with 429, before any ACME call, while another owner holds the DNS-01
+// challenge record of the same domain.
+func TestAPICreateCertificateDNSChallengeBusy(t *testing.T) {
+	csr := "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURSBSRVFVRVNULS0tLS0KTUlJRENUQ0NBZkVDQVFBd2daSXhIREFhQmdOVkJBTU1FM1JsYzNSbVozZ3VaWGhoYlhCc1pTNWpiMjB4SGpBYwpCZ2txaGtpRzl3MEJDUUVXRDNOemJFQmxlR0Z0Y0d4bExtTnZiVEVRTUE0R0ExVUVDZ3dIVTI5amFXVjBaVEVVCk1CSUdBMVVFQ3d3TFJHVndZWEowWlcxbGJuUXhEakFNQmdOVkJBY01CVlpwYkd4bE1RMHdDd1lEVlFRSURBUkYKZEdGME1Rc3dDUVlEVlFRR0V3SkdVakNDQVNJd0RRWUpLb1pJaHZjTkFRRUJCUUFEZ2dFUEFEQ0NBUW9DZ2dFQgpBTDRodjNORGE1K2hMc215VTlyODB1NWtkc0pxcTFQTXl3RkR5UXFNZ0NFTEUwWHhHOTg4eFNONGFiV24wQ09KCjJ2K0pqKzljcXdvYkVsZ0dJR21YS3FFYXR3SldUT0tUdHBrU3g1M0dkVGZvbklXeFRzTDJxa2F5VWNuanVEakMKWnNGSjJuMXBlOVdINzVEMklzRFduTVJmUU1McjBWUnd4K1o3YWJYWW05L1ltcndSS3FwS1hKR09DbVRQb3ZHaApMTFo5M1lCSkh3UjhJOWJSVDI1cWJXeFVvNEl1YnljTjRKRlYwR04yZklTOVNHd0N5ZEhtczlGN0F4N3ZLaGdPCjFxRVBOeEJaVHdYZFA0cmhOWTh3bEM3Z2tWckFUdmZTT1pDeWxYbm50bER3RUdkWmhwcmNDUThIZlRIUWVteE8KUDV2dEJYSXlJTFJLL1hpdjJpd3hUUHNDQXdFQUFhQXhNQzhHQ1NxR1NJYjNEUUVKRGpFaU1DQXdIZ1lEVlIwUgpCQmN3RllJVGRHVnpkR1puZUM1bGVHRnRjR3hsTG1OdmJUQU5CZ2txaGtpRzl3MEJBUXNGQUFPQ0FRRUFkQk5pClBYNHREVGtocVRRdVAvSlB3ZkRIemRBTDhpamV0NHhNaVBxZEdqdkhaWWh6WVg0WEVvYWtnREF2VmNQN2d0N24KeGRnU2pJUWFxckg2cU9BZGd4WERoWHkwUjlzUG9kaDVqV0w0Qk01aDJEOU5UOXU3cXdUaEhONVp1RmxDbzBBeAoxbnEwTVdmRmU4a2wyY3lMMVFrUWhNQW1OTG5KTWRzN2NuU0R2TVRCUDVwSUV1TndIZGRUMVZNWnJmYUZJejJuCkw3aFJmeWhKMVpRcEFyaE5rTno5Nk1XU2VhcytOZGNSWWVhcWg3M01NS0VBaU4zU0R1OFV5eUlHQUY1UzFvTVIKVzlCMUhEanBOV3VaNWlOUXRSMVNzMGZpUEpxY1dPelJMSUcvSHlIb0l1YkVSNi82K3dEQ255Z0hLOUpudHFlbAo4V2JzSVJrbEpHalY1S0dEbFE9PQotLS0tLUVORCBDRVJUSUZJQ0FURSBSRVFVRVNULS0tLS0K"
+	domain := "testfgx.example.com"
+
+	release, err := certstore.LockDNSChallenge(&models.Certificate{Owner: "otheruser", Issuer: "pebble", Domain: domain, DnsChallenge: "ns1"})
+	require.NoError(t, err)
+	defer release()
+
+	cert := &models.Certificate{Domain: domain, Issuer: "pebble", Name: "dnslock", Csr: csr, DnsChallenge: "ns1"}
+	data, err := json.Marshal(cert)
+	require.NoError(t, err)
+
+	req, err := http.NewRequest("POST", "/api/v1/certificate", bytes.NewBuffer(data))
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer dGVzdHVzZXI6dGVzdHBhc3M=")
+	req.Header.Set("Content-Type", "application/json")
+
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, req)
+
+	assert.Equal(t, http.StatusTooManyRequests, rr.Code, rr.Body.String())
+	assert.Empty(t, rr.Header().Get("Retry-After"), "the client backoff must drive the retries")
+	assert.Contains(t, rr.Body.String(), "_acme-challenge.testfgx.example.com")
 }
