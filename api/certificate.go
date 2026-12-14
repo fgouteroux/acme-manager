@@ -1059,7 +1059,9 @@ func forwardRequest(logger log.Logger, proxyClient *http.Client, host string, w 
 	port := strings.Split(req.Host, ":")[1]
 	url := fmt.Sprintf("%s://%s:%s%s", scheme, host, port, req.RequestURI)
 
-	proxyReq, err := http.NewRequest(req.Method, url, req.Body)
+	// Carry the client context so the leader stops the order when the client
+	// goes away, instead of running it to the end while holding its locks.
+	proxyReq, err := http.NewRequestWithContext(req.Context(), req.Method, url, req.Body)
 	if err != nil {
 		_ = level.Error(logger).Log("err", err)
 		responseJSON(w, nil, err, http.StatusInternalServerError)
