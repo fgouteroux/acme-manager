@@ -399,7 +399,7 @@ func CheckCertExpiration(amStore *CertStore, logger log.Logger) error {
 				continue
 			}
 			certData.RenewalCount++
-			renewCtx, renewCancel := context.WithTimeout(context.Background(), time.Duration(config.GlobalConfig.Common.CertTimeout)*time.Second)
+			renewCtx, renewCancel := WithOrderTimeout(context.Background())
 			cert, err := CreateRemoteCertificateResource(renewCtx, certData, logger)
 			renewCancel()
 			releaseChallenge()

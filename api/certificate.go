@@ -557,7 +557,9 @@ func CreateCertificateHandler(logger log.Logger, proxyClient *http.Client) http.
 		}
 
 		_ = level.Info(logger).Log("msg", "creating certificate", "domain", certData.Domain, "issuer", certData.Issuer, "name", certData.Name, "owner", certData.Owner)
-		newCert, err := certstore.CreateRemoteCertificateResource(r.Context(), certData, logger)
+		orderCtx, cancelOrder := certstore.WithOrderTimeout(r.Context())
+		newCert, err := certstore.CreateRemoteCertificateResource(orderCtx, certData, logger)
+		cancelOrder()
 		releaseChallenge() // the challenge record is no longer needed
 		if err != nil {
 			statusCode := http.StatusInternalServerError
@@ -838,7 +840,9 @@ func UpdateCertificateHandler(logger log.Logger, proxyClient *http.Client) http.
 			}
 
 			_ = level.Info(logger).Log("msg", "re-creating certificate", "domain", certData.Domain, "issuer", certData.Issuer, "name", certData.Name, "owner", certData.Owner)
-			newCert, err = certstore.CreateRemoteCertificateResource(r.Context(), certData, logger)
+			orderCtx, cancelOrder := certstore.WithOrderTimeout(r.Context())
+			newCert, err = certstore.CreateRemoteCertificateResource(orderCtx, certData, logger)
+			cancelOrder()
 			releaseChallenge() // the challenge record is no longer needed
 			if err != nil {
 				responseJSON(w, jsonData, err, http.StatusInternalServerError)
