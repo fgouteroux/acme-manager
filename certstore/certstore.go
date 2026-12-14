@@ -214,7 +214,7 @@ func CreateRemoteCertificateResource(ctx context.Context, certData *models.Certi
 		}
 		dns01.SetDefaultClient(dns01.NewClient(dnsClientOpts))
 
-		err = issuerAcmeClient.Challenge.SetDNS01Provider(dnsProvider,
+		err = issuerAcmeClient.Challenge.SetDNS01Provider(withDetachedCleanup(dnsProvider, dnsCleanupTimeout),
 			dns01.CondOptions(dnsPropagationDisableANS,
 				dns01.DisableAuthoritativeNssPropagationRequirement(),
 			),
