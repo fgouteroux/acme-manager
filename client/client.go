@@ -211,10 +211,7 @@ func applyCertFileChanges(acmeClient *restclient.Client, diff MapDiff, logger lo
 				san = strings.Split(certData.San, ",")
 			}
 
-			var privateKeyPath string
-			if utils.FileExists(keyFilePath) {
-				privateKeyPath = keyFilePath
-			}
+			privateKeyPath := reusableLocalKey(logger, keyFilePath, certData)
 
 			var err error
 			initCSR, privateKey, err = utils.GenerateCSRAndPrivateKey(privateKeyPath, certData.KeyType, certData.Domain, san)
@@ -363,7 +360,7 @@ func createLocalCertificateFile(certData models.CertMap) error {
 	certFilePath := certLocalPath(GlobalConfig.Common.CertDir, certData.Issuer, certData.Name, certData.Domain, GlobalConfig.Common.CertFileExt)
 
 	certBytes := []byte(certData.Cert)
-	err = os.WriteFile(certFilePath, certBytes, GlobalConfig.Common.CertFilePerm)
+	err = utils.WriteFileAtomic(certFilePath, certBytes, GlobalConfig.Common.CertFilePerm)
 	if err != nil {
 		return fmt.Errorf("unable to save certificate file %s", certFilePath)
 	}
@@ -371,7 +368,7 @@ func createLocalCertificateFile(certData models.CertMap) error {
 	// Write CA chain file only when bundle=false and CAIssuer is available
 	if !certData.Bundle && certData.CAIssuer != "" {
 		caFilePath := certLocalPath(GlobalConfig.Common.CertDir, certData.Issuer, certData.Name, certData.Domain, GlobalConfig.Common.CertCAFileExt)
-		err = os.WriteFile(caFilePath, []byte(certData.CAIssuer), GlobalConfig.Common.CertFilePerm)
+		err = utils.WriteFileAtomic(caFilePath, []byte(certData.CAIssuer), GlobalConfig.Common.CertFilePerm)
 		if err != nil {
 			return fmt.Errorf("unable to save CA chain file %s", caFilePath)
 		}
@@ -424,8 +421,37 @@ func deleteLocalCertificateFile(issuer, name, domain string) error {
 	return nil
 }
 
+// reusableLocalKey returns the local private key path when the update can
+// sign its CSR with it, or "" to generate a new key. A key of another type
+// (key_type changed) or an unreadable one is not reused; it stays on disk
+// until the new certificate replaces it.
+func reusableLocalKey(logger log.Logger, keyFilePath string, certData models.Certificate) string {
+	if !utils.FileExists(keyFilePath) {
+		return ""
+	}
+	if GlobalConfig.Common.CertKeyFileNoGen {
+		return keyFilePath
+	}
+
+	keyPEM, err := os.ReadFile(filepath.Clean(keyFilePath))
+	if err != nil {
+		_ = level.Warn(logger).Log("msg", "unable to read local private key, generating a new one", "err", err, "domain", certData.Domain, "issuer", certData.Issuer, "name", certData.Name, "owner", Owner)
+		return ""
+	}
+	match, err := utils.PrivateKeyMatchesKeyType(keyPEM, certData.KeyType)
+	if err != nil {
+		_ = level.Warn(logger).Log("msg", "unable to check local private key type, generating a new one", "err", err, "domain", certData.Domain, "issuer", certData.Issuer, "name", certData.Name, "owner", Owner)
+		return ""
+	}
+	if !match {
+		_ = level.Info(logger).Log("msg", "local private key type differs from key_type, generating a new one", "key_type", certData.KeyType, "domain", certData.Domain, "issuer", certData.Issuer, "name", certData.Name, "owner", Owner)
+		return ""
+	}
+	return keyFilePath
+}
+
 func createLocalPrivateKeyFile(keyFilePath string, privateKey []byte) error {
-	err := os.WriteFile(keyFilePath, privateKey, GlobalConfig.Common.CertKeyFilePerm)
+	err := utils.WriteFileAtomic(keyFilePath, privateKey, GlobalConfig.Common.CertKeyFilePerm)
 	if err != nil {
 		return fmt.Errorf("unable to save private key file %s", keyFilePath)
 	}
@@ -581,7 +607,7 @@ func CheckCertificate(logger log.Logger, GlobalConfigPath string, acmeClient *re
 							continue
 						}
 
-						err = os.WriteFile(certFilePath, []byte(certificate.Cert), GlobalConfig.Common.CertFilePerm)
+						err = utils.WriteFileAtomic(certFilePath, []byte(certificate.Cert), GlobalConfig.Common.CertFilePerm)
 						if err != nil {
 							_ = level.Error(logger).Log("msg", fmt.Sprintf("unable to save local certificate file %s", certFilePath), "err", err, "domain", certData.Domain, "issuer", certData.Issuer, "name", certData.Name, "owner", Owner)
 						} else {
@@ -600,7 +626,7 @@ func CheckCertificate(logger log.Logger, GlobalConfigPath string, acmeClient *re
 						// Also restore CA chain file when bundle=false
 						if !certData.Bundle && certificate.CAIssuer != "" {
 							caFilePath := certLocalPath(GlobalConfig.Common.CertDir, certData.Issuer, certData.Name, certData.Domain, GlobalConfig.Common.CertCAFileExt)
-							err = os.WriteFile(caFilePath, []byte(certificate.CAIssuer), GlobalConfig.Common.CertFilePerm)
+							err = utils.WriteFileAtomic(caFilePath, []byte(certificate.CAIssuer), GlobalConfig.Common.CertFilePerm)
 							if err != nil {
 								_ = level.Error(logger).Log("msg", fmt.Sprintf("unable to save CA chain file %s", caFilePath), "err", err, "domain", certData.Domain, "issuer", certData.Issuer, "name", certData.Name, "owner", Owner)
 							} else {
@@ -625,7 +651,7 @@ func CheckCertificate(logger log.Logger, GlobalConfigPath string, acmeClient *re
 					if err != nil {
 						_ = level.Error(logger).Log("err", err, "domain", certData.Domain, "issuer", certData.Issuer, "name", certData.Name, "owner", Owner)
 					} else if certificate.CAIssuer != "" {
-						err = os.WriteFile(caFilePath, []byte(certificate.CAIssuer), GlobalConfig.Common.CertFilePerm)
+						err = utils.WriteFileAtomic(caFilePath, []byte(certificate.CAIssuer), GlobalConfig.Common.CertFilePerm)
 						if err != nil {
 							_ = level.Error(logger).Log("msg", fmt.Sprintf("unable to save CA chain file %s", caFilePath), "err", err, "domain", certData.Domain, "issuer", certData.Issuer, "name", certData.Name, "owner", Owner)
 						} else {
@@ -647,20 +673,9 @@ func CheckCertificate(logger log.Logger, GlobalConfigPath string, acmeClient *re
 				),
 					"domain", certData.Domain, "issuer", certData.Issuer, "name", certData.Name, "owner", Owner)
 
-				keyFilePath := certLocalPath(GlobalConfig.Common.CertDir, certData.Issuer, certData.Name, certData.Domain, GlobalConfig.Common.CertKeyFileExt)
-				err := deleteLocalPrivateKeyFile(keyFilePath)
-				if err != nil {
-					_ = level.Error(logger).Log("err", err, "domain", certData.Domain, "issuer", certData.Issuer, "name", certData.Name, "owner", Owner)
-				} else {
-					_ = level.Info(logger).Log("msg", "local private key file deleted", "domain", certData.Domain, "issuer", certData.Issuer, "name", certData.Name, "owner", Owner)
-				}
-
-				err = deleteLocalCertificateFile(certData.Issuer, certData.Name, certData.Domain)
-				if err != nil {
-					_ = level.Error(logger).Log("err", err, "domain", certData.Domain, "issuer", certData.Issuer, "name", certData.Name, "owner", Owner)
-				} else {
-					_ = level.Info(logger).Log("msg", "local certificate file deleted", "domain", certData.Domain, "issuer", certData.Issuer, "name", certData.Name, "owner", Owner)
-				}
+				// Keep the local files: they are still served until the new
+				// certificate is issued. The update generates a key of the new
+				// type and replaces them only once it succeeded.
 				certData.Csr = ""
 
 			} else if !domainChanged {
@@ -920,7 +935,7 @@ func PullAndCheckCertificateFromRing(logger log.Logger, GlobalConfigPath string,
 					continue
 				}
 
-				err = os.WriteFile(certFilePath, []byte(certificate.Cert), GlobalConfig.Common.CertFilePerm)
+				err = utils.WriteFileAtomic(certFilePath, []byte(certificate.Cert), GlobalConfig.Common.CertFilePerm)
 				if err != nil {
 					_ = level.Error(logger).Log("msg", fmt.Sprintf("unable to save local certificate file %s", certFilePath), "err", err, "domain", certData.Domain, "issuer", certData.Issuer, "name", certData.Name, "owner", Owner)
 				} else {
@@ -934,7 +949,7 @@ func PullAndCheckCertificateFromRing(logger log.Logger, GlobalConfigPath string,
 				// Also restore CA chain file when bundle=false
 				if !certData.Bundle && certificate.CAIssuer != "" {
 					caFilePath := certLocalPath(GlobalConfig.Common.CertDir, certData.Issuer, certData.Name, certData.Domain, GlobalConfig.Common.CertCAFileExt)
-					err = os.WriteFile(caFilePath, []byte(certificate.CAIssuer), GlobalConfig.Common.CertFilePerm)
+					err = utils.WriteFileAtomic(caFilePath, []byte(certificate.CAIssuer), GlobalConfig.Common.CertFilePerm)
 					if err != nil {
 						_ = level.Error(logger).Log("msg", fmt.Sprintf("unable to save CA chain file %s", caFilePath), "err", err, "domain", certData.Domain, "issuer", certData.Issuer, "name", certData.Name, "owner", Owner)
 					} else {
@@ -957,7 +972,7 @@ func PullAndCheckCertificateFromRing(logger log.Logger, GlobalConfigPath string,
 				if err != nil {
 					_ = level.Error(logger).Log("err", err, "domain", certData.Domain, "issuer", certData.Issuer, "name", certData.Name, "owner", Owner)
 				} else if certificate.CAIssuer != "" {
-					err = os.WriteFile(caFilePath, []byte(certificate.CAIssuer), GlobalConfig.Common.CertFilePerm)
+					err = utils.WriteFileAtomic(caFilePath, []byte(certificate.CAIssuer), GlobalConfig.Common.CertFilePerm)
 					if err != nil {
 						_ = level.Error(logger).Log("msg", fmt.Sprintf("unable to save CA chain file %s", caFilePath), "err", err, "domain", certData.Domain, "issuer", certData.Issuer, "name", certData.Name, "owner", Owner)
 					} else {

@@ -492,7 +492,7 @@ Optional Certificate parameters:
 - **san** (string, comma separated): DNS domain names to add to certificate
 - **http_challenge** (string): http challenge name to use for domain validation
 - **dns_challenge** (string): dns challenge name to use for domain validation
-- **key_type** (string): Key type to use for private keys. Supported: rsa2048, rsa3072, rsa4096, rsa8192, ec256, ec384. When unset, a new certificate uses `common.key_type` (default: ec384) and an existing one keeps the type it was issued with. Changing it recreates the certificate.
+- **key_type** (string): Key type to use for private keys. Supported: rsa2048, rsa3072, rsa4096, rsa8192, ec256, ec384. When unset, a new certificate uses `common.key_type` (default: ec384) and an existing one keeps the type it was issued with. Changing it recreates the certificate; the local files keep being served until the new one is issued.
 - **labels** (key=value string, comma separated): labels to attach to the certificate, used by the metric `acme_manager_certificate_expiry`
 - **profile** (string): ACME profile for certificate issuance. Useful for CAs supporting custom certificate profiles (e.g., Sectigo with specific Key Usage requirements)
 

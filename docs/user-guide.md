@@ -618,7 +618,7 @@ instantly: it is briefly and legitimately `1` while a renewal propagates.
 | `days` | int | 90 | Certificate validity period in days (if CA supports it) |
 | `renewal_days` | string | "20-30" | Days before expiration to renew |
 | `bundle` | bool | false | Include CA chain in certificate. When false, CA chain saved as separate file |
-| `key_type` | string | `common.key_type` | Private key type (RSA2048, RSA3072, RSA4096, RSA8192, EC256, EC384). When unset, an existing certificate keeps the type it was issued with. Changing it recreates the certificate |
+| `key_type` | string | `common.key_type` | Private key type (RSA2048, RSA3072, RSA4096, RSA8192, EC256, EC384). When unset, an existing certificate keeps the type it was issued with. Changing it recreates the certificate; the local files keep being served until the new one is issued |
 | `labels` | string | "" | Custom labels for the certificate (key=value,key2=value2) |
 | `profile` | string | "" | ACME profile for custom certificate issuance (requires CA support) |
 
